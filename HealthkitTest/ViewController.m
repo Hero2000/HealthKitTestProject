@@ -1,20 +1,11 @@
-//
-//  ViewController.m
-//  HealthkitTest
-//
-//  Created by yinyibo on 2025/8/27.
-//
-
 #import "ViewController.h"
-#import "StepCounter.h"
-#import "OxygenSaturationManager.h"
-#import <HealthKit/HealthKit.h>
+#import "HealthDataManager.h"
 
 @interface ViewController ()
-@property (nonatomic, strong) StepCounter *stepCounter;
-@property (nonatomic, strong) OxygenSaturationManager *oxygenSaturationManager;
+
 @property (nonatomic, strong) UITextView *logTextView;
-@property (nonatomic, strong) UIButton *fetchDataButton;
+@property (nonatomic, strong) UIButton *fetchButton;
+
 @end
 
 @implementation ViewController
@@ -22,170 +13,122 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.whiteColor;
-    [self setupUI];
+    self.title = @"健康数据";
     
-    self.stepCounter = [[StepCounter alloc] init];
-    self.oxygenSaturationManager = [[OxygenSaturationManager alloc] init];
+    [self setupUI];
 }
-
-#pragma mark - UI Setup
 
 - (void)setupUI {
-    // 创建按钮
-    self.fetchDataButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.fetchDataButton.frame = CGRectMake(20, 80, self.view.frame.size.width - 40, 50);
-    [self.fetchDataButton setTitle:@"获取健康数据" forState:UIControlStateNormal];
-    self.fetchDataButton.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightMedium];
-    self.fetchDataButton.backgroundColor = [UIColor systemBlueColor];
-  [self.fetchDataButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.fetchDataButton.layer.cornerRadius = 8;
-    [self.fetchDataButton addTarget:self action:@selector(fetchDataButtonTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.fetchDataButton];
-    
     // 创建日志文本视图
-    self.logTextView = [[UITextView alloc] initWithFrame:CGRectMake(20, 150, self.view.frame.size.width - 40, self.view.frame.size.height - 170)];
-    self.logTextView.font = [UIFont systemFontOfSize:14];
-    self.logTextView.backgroundColor = [UIColor systemGray6Color];
-    self.logTextView.textColor = UIColor.blackColor;
+    self.logTextView = [[UITextView alloc] init];
+    self.logTextView.translatesAutoresizingMaskIntoConstraints = NO;
     self.logTextView.editable = NO;
-    self.logTextView.layer.cornerRadius = 8;
-    self.logTextView.text = @"日志将显示在这里...\n\n";
+    self.logTextView.font = [UIFont systemFontOfSize:14];
+    self.logTextView.backgroundColor = [UIColor colorWithWhite:0.95 alpha:1.0];
     [self.view addSubview:self.logTextView];
     
-    // 重定向NSLog输出到文本视图
-    [self redirectNSLogToTextView];
+    // 创建获取数据按钮
+    self.fetchButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.fetchButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.fetchButton setTitle:@"获取健康数据" forState:UIControlStateNormal];
+    self.fetchButton.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    [self.fetchButton addTarget:self action:@selector(fetchHealthDataTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.fetchButton setBackgroundColor:[UIColor systemBlueColor]];
+    [self.fetchButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.fetchButton.layer.cornerRadius = 8;
+    [self.view addSubview:self.fetchButton];
+    
+    // 布局约束
+    [NSLayoutConstraint activateConstraints:@[
+        // 日志文本视图约束
+        [self.logTextView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16],
+        [self.logTextView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [self.logTextView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        
+        // 按钮约束
+        [self.fetchButton.topAnchor constraintEqualToAnchor:self.logTextView.bottomAnchor constant:16],
+        [self.fetchButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:32],
+        [self.fetchButton.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-32],
+        [self.fetchButton.heightAnchor constraintEqualToConstant:44],
+        [self.fetchButton.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-16]
+    ]];
 }
 
-#pragma mark - Button Action
-
-- (void)fetchDataButtonTapped {
-    [self appendLog:@"开始获取健康数据..."];
-    [self useStepCounter];
-    [self useOxygenSaturationManager];
-}
-
-#pragma mark - Step Counter
-
-- (void)useStepCounter {
-    // 1. 请求授权
-    [self.stepCounter requestAuthorizationWithCompletion:^(BOOL success, NSError *error) {
-        if (success) {
-            [self appendLog:@"步数授权成功"];
-            
-            // 2. 授权成功后获取今日步数
-            [self.stepCounter fetchTodayStepCountWithCompletion:^(double steps, NSError *error) {
-                if (error) {
-                    [self appendLog:[NSString stringWithFormat:@"获取步数失败: %@", error.localizedDescription]];
-                } else {
-                    [self appendLog:[NSString stringWithFormat:@"今日步数: %.0f", steps]];
-                }
-            }];
-          
-            
-        } else {
-            [self appendLog:[NSString stringWithFormat:@"步数授权失败: %@", error.localizedDescription]];
+- (void)fetchHealthDataTapped {
+    [self addLog:@"开始获取健康数据..."];
+    
+    HealthDataManager *manager = [HealthDataManager sharedManager];
+    
+    // 首先检查HealthKit是否可用
+    if (![manager isHealthDataAvailable]) {
+        [self addLog:@"错误：设备不支持HealthKit"];
+        return;
+    }
+    
+    // 请求授权
+    [manager requestAuthorizationWithCompletion:^(BOOL success, NSError *error) {
+        if (!success) {
+            [self addLog:[NSString stringWithFormat:@"授权失败：%@", error.localizedDescription]];
+            return;
         }
-    }];
-}
-
-#pragma mark - Oxygen Saturation
-
-- (void)useOxygenSaturationManager {
-    // 1. 请求授权
-    [self.oxygenSaturationManager requestAuthorizationWithCompletion:^(BOOL success, NSError *error) {
-        if (success) {
-            [self appendLog:@"血氧数据授权成功，可以获取血氧数据"];
-            
-            // 2. 获取最近的血氧数据
-            [self.oxygenSaturationManager fetchLatestOxygenSaturationWithCompletion:^(double saturation, NSDate *date, NSError *error) {
-                if (error) {
-                    [self appendLog:[NSString stringWithFormat:@"获取血氧数据失败: %@", error.localizedDescription]];
+        
+        [self addLog:@"授权成功，开始获取数据..."];
+        
+        // 并发获取步数和血氧数据
+        dispatch_group_t group = dispatch_group_create();
+        
+        // 获取步数
+        dispatch_group_enter(group);
+        [manager fetchTodayStepCountWithCompletion:^(NSNumber *stepCount, NSError *error) {
+            if (error) {
+                [self addLog:[NSString stringWithFormat:@"获取步数失败：%@", error.localizedDescription]];
+            } else {
+                [self addLog:[NSString stringWithFormat:@"今日步数：%.0f步", stepCount.doubleValue]];
+            }
+            dispatch_group_leave(group);
+        }];
+        
+        // 获取血氧数据
+        dispatch_group_enter(group);
+        [manager fetchTodayOxygenSaturationWithCompletion:^(NSArray *oxygenData, NSError *error) {
+            if (error) {
+                [self addLog:[NSString stringWithFormat:@"获取血氧数据失败：%@", error.localizedDescription]];
+            } else {
+                if (oxygenData.count == 0) {
+                    [self addLog:@"今日无血氧数据"];
                 } else {
-                    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-                    formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
-                    NSString *dateStr = [formatter stringFromDate:date];
-                    [self appendLog:[NSString stringWithFormat:@"最近的血氧饱和度: %.1f%%, 测量时间: %@", saturation, dateStr]];
-                }
-            }];
-            
-            // 3. 获取今天的血氧数据
-            NSDate *todayStart = [self startOfToday];
-            NSDate *now = [NSDate date];
-            [self.oxygenSaturationManager fetchOxygenSaturationFromStartDate:todayStart
-                                                                    endDate:now
-                                                                  completion:^(NSArray<HKQuantitySample *> *samples, NSError *error) {
-                if (error) {
-                    [self appendLog:[NSString stringWithFormat:@"获取今日血氧数据失败: %@", error.localizedDescription]];
-                } else {
-                  [self appendLog:[NSString stringWithFormat:@"今日共%lu条血氧数据", (unsigned long)samples.count]];
-                    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-                    formatter.dateFormat = @"HH:mm:ss";
-                    
-                    for (HKQuantitySample *sample in samples) {
-                        double sat = [sample.quantity doubleValueForUnit:[HKUnit percentUnit]];
-                        NSString *timeStr = [formatter stringFromDate:sample.startDate];
-                        [self appendLog:[NSString stringWithFormat:@"时间: %@, 血氧: %.1f%%", timeStr, sat]];
+                    [self addLog:[NSString stringWithFormat:@"今日血氧数据（共%lu条）：", (unsigned long)oxygenData.count]];
+                    for (NSDictionary *data in oxygenData) {
+                        [self addLog:[NSString stringWithFormat:@"  %@: %.1f%%", data[@"time"], [data[@"level"] doubleValue]]];
                     }
                 }
-            }];
-        } else {
-            [self appendLog:[NSString stringWithFormat:@"血氧授权失败: %@", error.localizedDescription]];
-        }
+            }
+            dispatch_group_leave(group);
+        }];
+        
+        // 所有数据获取完成
+        dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+            [self addLog:@"健康数据获取完成"];
+        });
     }];
 }
 
-#pragma mark - Helper Methods
-
-- (NSDate *)startOfToday {
-    NSCalendar *calendar = [NSCalendar currentCalendar];
-    NSDateComponents *components = [calendar components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay
-                                               fromDate:[NSDate date]];
-    return [calendar dateFromComponents:components];
-}
-
-- (void)appendLog:(NSString *)log {
-    // 确保在主线程更新UI
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-        formatter.dateFormat = @"HH:mm:ss";
-        NSString *timeStr = [formatter stringFromDate:[NSDate date]];
-        NSString *logWithTime = [NSString stringWithFormat:@"[%@] %@\n", timeStr, log];
-        
-        self.logTextView.text = [self.logTextView.text stringByAppendingString:logWithTime];
-        
-        // 滚动到最新内容
-        NSRange bottomRange = NSMakeRange(self.logTextView.text.length - 1, 1);
-        [self.logTextView scrollRangeToVisible:bottomRange];
-    });
-}
-
-// 重定向NSLog到TextView
-- (void)redirectNSLogToTextView {
-    freopen([self getLogFilePath].UTF8String, "a+", stdout);
-    freopen([self getLogFilePath].UTF8String, "a+", stderr);
+- (void)addLog:(NSString *)message {
+    // 获取当前时间
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.dateFormat = @"HH:mm:ss";
+    NSString *timeString = [formatter stringFromDate:[NSDate date]];
     
-    // 监听日志文件变化
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSFileHandle *fileHandle = [NSFileHandle fileHandleForReadingAtPath:[self getLogFilePath]];
-        [fileHandle seekToEndOfFile];
-        
-        while (YES) {
-            NSData *data = [fileHandle readDataToEndOfFile];
-            if (data.length > 0) {
-                NSString *log = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-                [self appendLog:log];
-            }
-            [NSThread sleepForTimeInterval:0.1];
-        }
-    });
-}
-
-// 获取日志文件路径
-- (NSString *)getLogFilePath {
-    NSString *documentPath = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    NSString *logFilePath = [documentPath stringByAppendingPathComponent:@"app.log"];
-    return logFilePath;
+    // 格式化日志信息
+    NSString *logMessage = [NSString stringWithFormat:@"[%@] %@\n", timeString, message];
+    
+    // 添加到文本视图
+    self.logTextView.text = [self.logTextView.text stringByAppendingString:logMessage];
+    
+    // 滚动到最后一行
+    NSRange range = NSMakeRange(self.logTextView.text.length - 1, 1);
+    [self.logTextView scrollRangeToVisible:range];
 }
 
 @end
-    
+
